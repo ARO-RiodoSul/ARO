@@ -61,7 +61,7 @@ torneio_data = st.session_state["torneio_ativo_data"]
 gta_dict = st.session_state["controle_gta_dados"]
 
 # =========================================================================================
-# 3. FUNÇÃO GERADORA DO RELATÓRIO DE PARTICIPANTES EM PDF (TODAS AS AVES)
+# 3. FUNÇÕES GERADORAS DE RELATÓRIOS EM PDF
 # =========================================================================================
 def gerar_pdf_relatorio_participantes(df_inscritos, data_torneio):
     buf = io.BytesIO()
@@ -143,6 +143,80 @@ def gerar_pdf_relatorio_participantes(df_inscritos, data_torneio):
     c.save()
     buf.seek(0)
     return buf
+
+
+def gerar_pdf_sem_gta(lista_sem_gta, df_inscritos, data_torneio):
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=A4)
+    largura_a4, altura_a4 = A4
+    data_str = data_torneio.strftime('%d/%m/%Y') if data_torneio else ""
+    titulo_doc = f"Relatório de Proprietários SEM GTA - ARO Rio do Sul ({data_str})"
+
+    margem_x = 1.5 * cm
+    largura_util = largura_a4 - (2 * margem_x)
+
+    col_prop_w = largura_util * 0.60
+    col_qtd_w = largura_util * 0.20
+    col_st_w = largura_util * 0.20
+
+    x_prop = margem_x
+    x_qtd = x_prop + col_prop_w
+    x_st = x_qtd + col_qtd_w
+
+    def desenhar_cabecalho_gta(num_pag):
+        c.setFillColor(colors.HexColor("#991B1B"))
+        c.setFont("Helvetica-Bold", 13)
+        c.drawCentredString(largura_a4 / 2.0, altura_a4 - 1.8 * cm, titulo_doc)
+
+        c.setFillColor(colors.HexColor("#4B5563"))
+        c.setFont("Helvetica", 9)
+        c.drawRightString(largura_a4 - margem_x, altura_a4 - 2.3 * cm, f"Página {num_pag} | Pendentes de GTA: {len(lista_sem_gta)}")
+
+        y_cab = altura_a4 - 3.1 * cm
+        alt_cab = 0.75 * cm
+
+        c.setFillColor(colors.HexColor("#DC2626"))
+        c.rect(margem_x, y_cab, largura_util, alt_cab, stroke=0, fill=1)
+
+        c.setFillColor(colors.white)
+        c.setFont("Helvetica-Bold", 9.5)
+        c.drawString(x_prop + 0.25 * cm, y_cab + 0.24 * cm, "PROPRIETÁRIO")
+        c.drawCentredString(x_qtd + (col_qtd_w / 2.0), y_cab + 0.24 * cm, "QTD. AVES")
+        c.drawCentredString(x_st + (col_st_w / 2.0), y_cab + 0.24 * cm, "STATUS GTA")
+
+        return y_cab
+
+    pagina_atual = 1
+    y_atual = desenhar_cabecalho_gta(pagina_atual)
+    alt_linha = 0.68 * cm
+
+    for idx, prop in enumerate(lista_sem_gta):
+        y_atual -= alt_linha
+        if y_atual < 1.8 * cm:
+            c.showPage()
+            pagina_atual += 1
+            y_atual = desenhar_cabecalho_gta(pagina_atual) - alt_linha
+
+        c.setFillColor(colors.HexColor("#FEF2F2") if idx % 2 == 0 else colors.white)
+        c.rect(margem_x, y_atual, largura_util, alt_linha, stroke=0, fill=1)
+
+        c.setStrokeColor(colors.HexColor("#FCA5A5"))
+        c.setLineWidth(0.5)
+        c.rect(margem_x, y_atual, largura_util, alt_linha, stroke=1, fill=0)
+
+        qtd_aves = len(df_inscritos[df_inscritos["Proprietário"].astype(str).str.strip().str.upper() == prop])
+
+        c.setFillColor(colors.HexColor("#7F1D1D"))
+        c.setFont("Helvetica-Bold", 9)
+        c.drawString(x_prop + 0.25 * cm, y_atual + 0.22 * cm, prop[:45])
+        c.setFont("Helvetica", 9)
+        c.drawCentredString(x_qtd + (col_qtd_w / 2.0), y_atual + 0.22 * cm, str(qtd_aves))
+        c.setFont("Helvetica-Bold", 9)
+        c.drawCentredString(x_st + (col_st_w / 2.0), y_atual + 0.22 * cm, "NÃO ENTREGUE")
+
+    c.save()
+    buf.seek(0)
+    return buf
 # =========================================================================================
 # 4. CABEÇALHO DA PÁGINA ADM
 # =========================================================================================
@@ -176,7 +250,7 @@ with col_r1:
 with col_r2:
     pdf_relatorio = gerar_pdf_relatorio_participantes(df_confirmados, torneio_data)
     st.download_button(
-        label="📥 Baixar Relatório em PDF",
+        label="📥 Baixar Relatório Geral (PDF)",
         data=pdf_relatorio,
         file_name=f"Relatorio_Participantes_ARO_{torneio_data.strftime('%d_%m_%Y')}.pdf",
         mime="application/pdf",
@@ -192,17 +266,15 @@ with st.expander("👁️ Visualizar Prévia da Lista de Participantes"):
 st.markdown("---")
 
 # =========================================================================================
-# FUNÇÃO 2: TABELA DE CONTROLE DE GTA (PROPRIETÁRIOS ÚNICOS | VERMELHO = NÃO | VERDE = SIM)
+# FUNÇÃO 2: TABELA DE CONTROLE DE GTA (VERMELHO = NÃO | VERDE = SIM) + RELATÓRIO SEM GTA
 # =========================================================================================
 st.markdown("### 📋 2. Tabela de Controle de GTA")
 st.caption("Cada proprietário aparece apenas uma vez na lista. A alteração salva automaticamente.")
 
-# Extrai lista única de proprietários confirmados (sem repetições)
 proprietarios_unicos = sorted(
     df_confirmados["Proprietário"].dropna().astype(str).str.strip().str.upper().unique().tolist()
 )
 
-# Garante que todo proprietário novo comece automaticamente como "Não"
 alterou_novo = False
 for prop in proprietarios_unicos:
     if prop not in gta_dict:
@@ -211,24 +283,35 @@ for prop in proprietarios_unicos:
 if alterou_novo:
     salvar_dados_gta()
 
-# Contadores rápidos de GTA
+lista_sem_gta = [p for p in proprietarios_unicos if gta_dict.get(p, "Não") != "Sim"]
 total_props = len(proprietarios_unicos)
-qtd_com_gta = sum(1 for p in proprietarios_unicos if gta_dict.get(p) == "Sim")
-qtd_sem_gta = total_props - qtd_com_gta
+qtd_sem_gta = len(lista_sem_gta)
+qtd_com_gta = total_props - qtd_sem_gta
 
 cg1, cg2, cg3 = st.columns(3)
 cg1.metric("👥 Total de Proprietários", total_props)
 cg2.metric("🟢 Com GTA (Sim)", qtd_com_gta)
 cg3.metric("🔴 Sem GTA (Não)", qtd_sem_gta)
 
+# Botão para baixar o relatório somente de quem está em VERMELHO (sem GTA)
+if qtd_sem_gta > 0:
+    pdf_sem_gta = gerar_pdf_sem_gta(lista_sem_gta, df_confirmados, torneio_data)
+    st.download_button(
+        label=f"🚨 Baixar Relatório de Pessoas SEM GTA ({qtd_sem_gta} proprietário(s) em vermelho)",
+        data=pdf_sem_gta,
+        file_name=f"Relatorio_SEM_GTA_ARO_{torneio_data.strftime('%d_%m_%Y')}.pdf",
+        mime="application/pdf",
+        use_container_width=True
+    )
+else:
+    st.success("🎉 Todos os proprietários inscritos já estão com a GTA confirmada (Verde)!")
+
 st.write("")
 
-# Cabeçalho visual da tabela
 h1, h2 = st.columns([5.5, 2])
 h1.markdown("**PROPRIETÁRIO (ÚNICO)**")
 h2.markdown("**GTA**")
 
-# Linhas dinâmicas com cor vermelha ("Não") ou verde ("Sim")
 for i, prop in enumerate(proprietarios_unicos):
     qtd_aves_prop = len(df_confirmados[df_confirmados["Proprietário"].astype(str).str.strip().str.upper() == prop])
     status_atual = gta_dict.get(prop, "Não")
@@ -275,3 +358,45 @@ for i, prop in enumerate(proprietarios_unicos):
             st.session_state["controle_gta_dados"][prop] = nova_opcao
             salvar_dados_gta()
             st.rerun()
+
+# =========================================================================================
+# 5. CENTRAL DE BACKUP MANUAL E UPLOAD DO CONTROLE DE GTA (EXCLUSIVO MASTER)
+# =========================================================================================
+if role_atual == "master":
+    st.markdown("---")
+    st.markdown("### 💾 3. Backup Manual e Restauração do Controle de GTA")
+    st.caption("Salve uma cópia de segurança das marcações de GTA no seu computador/celular ou restaure um arquivo salvo anteriormente.")
+
+    col_b1, col_b2 = st.columns(2)
+
+    with col_b1:
+        st.markdown("**Exportar Dados de GTA**")
+        pacote_backup_gta = {
+            "controle_gta": st.session_state["controle_gta_dados"],
+            "data_evento": torneio_data
+        }
+        buffer_pkl_gta = pickle.dumps(pacote_backup_gta)
+        st.download_button(
+            label="📥 Baixar Backup do Controle de GTA (.PKL)",
+            data=buffer_pkl_gta,
+            file_name=f"backup_gta_aro_{torneio_data.strftime('%d_%m_%Y')}.pkl",
+            mime="application/octet-stream",
+            use_container_width=True
+        )
+
+    with col_b2:
+        st.markdown("**Restaurar Backup de GTA**")
+        arq_gta_up = st.file_uploader("Selecione o arquivo '.pkl' de GTA:", type=["pkl"], key="uploader_backup_gta")
+        if arq_gta_up is not None:
+            try:
+                dados_gta_imp = pickle.load(arq_gta_up)
+                if "controle_gta" in dados_gta_imp and isinstance(dados_gta_imp["controle_gta"], dict):
+                    if st.button("🔄 Confirmar Restauração do Controle de GTA", use_container_width=True, type="primary"):
+                        st.session_state["controle_gta_dados"] = dados_gta_imp["controle_gta"]
+                        salvar_dados_gta()
+                        st.success("✅ Controle de GTA restaurado com sucesso!")
+                        st.rerun()
+                else:
+                    st.error("❌ Arquivo inválido! Selecione um backup gerado na aba ADM.")
+            except Exception as e:
+                st.error(f"❌ Erro ao ler o arquivo: {e}")
