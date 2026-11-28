@@ -116,7 +116,6 @@ if torneio_data is not None:
             
             dados_whats = {esp: len(df_inscritos_atual[df_inscritos_atual["Espécie"].str.upper() == esp.upper()]) if not df_inscritos_atual.empty else 0 for esp in especies_validas}
             total_gaiolas_whats = sum(dados_whats.values())
-            
             img_w, img_h = 800, 720
             imagem_stats = Image.new("RGB", (img_w, img_h), "#FFFFFF")
             draw = ImageDraw.Draw(imagem_stats)
@@ -235,7 +234,6 @@ if is_admin and torneio_data is not None:
 
                     lim = 50 if esp_up in ["TRINCA FERRO", "COLEIRO", "BICO DE PIMENTA"] else (25 if esp_up in ["CANÁRIO", "AZULÃO"] else 5)
                     livres_seguras = [x for x in range(1, lim + 1) if x not in ocupadas and estaca_valida_distancia(x)]
-
                     if livres_seguras:
                         sorteio = random.choice(livres_seguras)
                     else:
@@ -360,7 +358,6 @@ if torneio_data is not None:
                     },
                     use_container_width=True
                 )
-
 def gerar_pdf_fichas_canvas(df_inscritos, data_torneio):
     buf = io.BytesIO()
     canvas_obj = canvas.Canvas(buf, pagesize=A4)
@@ -478,7 +475,6 @@ def gerar_pdf_fichas_canvas(df_inscritos, data_torneio):
     canvas_obj.save()
     buf.seek(0)
     return buf
-
 if role_atual == "master":
     st.write("---")
     st.markdown("### ⚙️ Painel de Controle de Eventos (Master)")
@@ -489,6 +485,9 @@ if role_atual == "master":
             st.session_state["torneio_ativo_data"] = data_nova_criar
             st.session_state["dados_torneios_internos"] = pd.DataFrame(columns=["Proprietário", "Nome da Ave", "Espécie", "Anilha", "Estaca", "Valor", "Clube"])
             st.session_state["inscricoes_pendentes_aro"] = pd.DataFrame(columns=["Proprietário", "Nome da Ave", "Espécie", "Anilha", "Valor", "Clube"])
+            st.session_state["controle_gta_dados"] = {}
+            if os.path.exists("controle_gta.pkl"):
+                os.remove("controle_gta.pkl")
             salvar_dados_fisicos(); st.success("Torneio liberado!"); st.rerun()
     else:
         cbt1, cbt2 = st.columns(2)
@@ -550,7 +549,10 @@ if role_atual == "master":
                     st.session_state["torneio_ativo_data"] = None
                     st.session_state["dados_torneios_internos"] = pd.DataFrame(columns=["Proprietário", "Nome da Ave", "Espécie", "Anilha", "Estaca", "Valor", "Clube"])
                     st.session_state["inscricoes_pendentes_aro"] = pd.DataFrame(columns=["Proprietário", "Nome da Ave", "Espécie", "Anilha", "Valor", "Clube"])
-                    salvar_dados_fisicos(); st.success("Torneio encerrado!"); st.rerun()
+                    st.session_state["controle_gta_dados"] = {}
+                    if os.path.exists("controle_gta.pkl"):
+                        os.remove("controle_gta.pkl")
+                    salvar_dados_fisicos(); st.success("Torneio encerrado e controle de GTA limpo!"); st.rerun()
 
         if not df_inscritos_atual.empty:
             st.write("---")
