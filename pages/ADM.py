@@ -26,6 +26,7 @@ if role_atual not in ["master", "diretoria", "admin"]:
 # 2. CONEXÃO COM OS DADOS DA PÁGINA DE TORNEIOS E CONTROLE DE GTA
 # =========================================================================================
 ARQUIVO_CONFIRMADOS = "inscricoes_confirmadas.pkl"
+ARQUIVO_PENDENTES = "inscricoes_pendentes.pkl"
 ARQUIVO_EVENTO = "status_evento.pkl"
 ARQUIVO_GTA = "controle_gta.pkl"
 
@@ -36,6 +37,14 @@ def carregar_dados_adm():
     elif "dados_torneios_internos" not in st.session_state:
         st.session_state["dados_torneios_internos"] = pd.DataFrame(
             columns=["Proprietário", "Nome da Ave", "Espécie", "Anilha", "Estaca", "Valor", "Clube"]
+        )
+
+    if os.path.exists(ARQUIVO_PENDENTES):
+        with open(ARQUIVO_PENDENTES, "rb") as f:
+            st.session_state["inscricoes_pendentes_aro"] = pickle.load(f)
+    elif "inscricoes_pendentes_aro" not in st.session_state:
+        st.session_state["inscricoes_pendentes_aro"] = pd.DataFrame(
+            columns=["Proprietário", "Nome da Ave", "Espécie", "Anilha", "Valor", "Clube"]
         )
 
     if os.path.exists(ARQUIVO_EVENTO):
@@ -54,9 +63,22 @@ def salvar_dados_gta():
     with open(ARQUIVO_GTA, "wb") as f:
         pickle.dump(st.session_state["controle_gta_dados"], f)
 
+def salvar_tudo_adm():
+    with open(ARQUIVO_CONFIRMADOS, "wb") as f:
+        pickle.dump(st.session_state["dados_torneios_internos"], f)
+    with open(ARQUIVO_PENDENTES, "wb") as f:
+        pickle.dump(st.session_state["inscricoes_pendentes_aro"], f)
+    if st.session_state["torneio_ativo_data"] is not None:
+        with open(ARQUIVO_EVENTO, "wb") as f:
+            pickle.dump(st.session_state["torneio_ativo_data"], f)
+    elif os.path.exists(ARQUIVO_EVENTO):
+        os.remove(ARQUIVO_EVENTO)
+    salvar_dados_gta()
+
 carregar_dados_adm()
 
 df_confirmados = st.session_state["dados_torneios_internos"]
+df_pendentes = st.session_state["inscricoes_pendentes_aro"]
 torneio_data = st.session_state["torneio_ativo_data"]
 gta_dict = st.session_state["controle_gta_dados"]
 
@@ -226,177 +248,184 @@ st.markdown("---")
 
 if torneio_data is None:
     st.warning("⚠️ Nenhum torneio ativo encontrado no momento. Abra um torneio na página de Torneios primeiro.")
-    st.stop()
-
-data_formatada = torneio_data.strftime('%d/%m/%Y')
-st.markdown(f"### 📅 Torneio Ativo: **{data_formatada}**")
-
-if df_confirmados.empty:
-    st.info("ℹ️ Nenhuma inscrição confirmada no torneio até o momento.")
-    st.stop()
-
-st.markdown("---")
-
-# =========================================================================================
-# FUNÇÃO 1: RELATÓRIO DE PARTICIPANTES DO TORNEIO (TODAS AS AVES)
-# =========================================================================================
-st.markdown("### 📄 1. Relatório de Participantes do Torneio")
-st.caption("Gera o documento oficial contendo todas as aves confirmadas (uma ave por linha: Proprietário, Ave, Espécie e Anilha).")
-
-col_r1, col_r2 = st.columns([3, 1.5])
-with col_r1:
-    st.info(f"**Título do documento:** Relatório de participantes torneio ARO Rio do Sul - {data_formatada} ({len(df_confirmados)} aves)")
-
-with col_r2:
-    pdf_relatorio = gerar_pdf_relatorio_participantes(df_confirmados, torneio_data)
-    st.download_button(
-        label="📥 Baixar Relatório Geral (PDF)",
-        data=pdf_relatorio,
-        file_name=f"Relatorio_Participantes_ARO_{torneio_data.strftime('%d_%m_%Y')}.pdf",
-        mime="application/pdf",
-        use_container_width=True,
-        type="primary"
-    )
-
-with st.expander("👁️ Visualizar Prévia da Lista de Participantes"):
-    df_previa = df_confirmados[["Proprietário", "Nome da Ave", "Espécie", "Anilha"]].copy()
-    df_previa.columns = ["Proprietário", "Ave", "Espécie", "Anilha"]
-    st.dataframe(df_previa.sort_values(by=["Proprietário", "Espécie"]), hide_index=True, use_container_width=True)
-
-st.markdown("---")
-
-# =========================================================================================
-# FUNÇÃO 2: TABELA DE CONTROLE DE GTA (VERMELHO = NÃO | VERDE = SIM) + RELATÓRIO SEM GTA
-# =========================================================================================
-st.markdown("### 📋 2. Tabela de Controle de GTA")
-st.caption("Cada proprietário aparece apenas uma vez na lista. A alteração salva automaticamente.")
-
-proprietarios_unicos = sorted(
-    df_confirmados["Proprietário"].dropna().astype(str).str.strip().str.upper().unique().tolist()
-)
-
-alterou_novo = False
-for prop in proprietarios_unicos:
-    if prop not in gta_dict:
-        gta_dict[prop] = "Não"
-        alterou_novo = True
-if alterou_novo:
-    salvar_dados_gta()
-
-lista_sem_gta = [p for p in proprietarios_unicos if gta_dict.get(p, "Não") != "Sim"]
-total_props = len(proprietarios_unicos)
-qtd_sem_gta = len(lista_sem_gta)
-qtd_com_gta = total_props - qtd_sem_gta
-
-cg1, cg2, cg3 = st.columns(3)
-cg1.metric("👥 Total de Proprietários", total_props)
-cg2.metric("🟢 Com GTA (Sim)", qtd_com_gta)
-cg3.metric("🔴 Sem GTA (Não)", qtd_sem_gta)
-
-# Botão para baixar o relatório somente de quem está em VERMELHO (sem GTA)
-if qtd_sem_gta > 0:
-    pdf_sem_gta = gerar_pdf_sem_gta(lista_sem_gta, df_confirmados, torneio_data)
-    st.download_button(
-        label=f"🚨 Baixar Relatório de Pessoas SEM GTA ({qtd_sem_gta} proprietário(s) em vermelho)",
-        data=pdf_sem_gta,
-        file_name=f"Relatorio_SEM_GTA_ARO_{torneio_data.strftime('%d_%m_%Y')}.pdf",
-        mime="application/pdf",
-        use_container_width=True
-    )
 else:
-    st.success("🎉 Todos os proprietários inscritos já estão com a GTA confirmada (Verde)!")
+    data_formatada = torneio_data.strftime('%d/%m/%Y')
+    st.markdown(f"### 📅 Torneio Ativo: **{data_formatada}**")
 
-st.write("")
+    if df_confirmados.empty:
+        st.info("ℹ️ Nenhuma inscrição confirmada no torneio até o momento.")
+    else:
+        st.markdown("---")
 
-h1, h2 = st.columns([5.5, 2])
-h1.markdown("**PROPRIETÁRIO (ÚNICO)**")
-h2.markdown("**GTA**")
+        # =========================================================================================
+        # FUNÇÃO 1: RELATÓRIO DE PARTICIPANTES DO TORNEIO (TODAS AS AVES)
+        # =========================================================================================
+        st.markdown("### 📄 1. Relatório de Participantes do Torneio")
+        st.caption("Gera o documento oficial contendo todas as aves confirmadas (uma ave por linha: Proprietário, Ave, Espécie e Anilha).")
 
-for i, prop in enumerate(proprietarios_unicos):
-    qtd_aves_prop = len(df_confirmados[df_confirmados["Proprietário"].astype(str).str.strip().str.upper() == prop])
-    status_atual = gta_dict.get(prop, "Não")
-    tem_gta = (status_atual == "Sim")
+        col_r1, col_r2 = st.columns([3, 1.5])
+        with col_r1:
+            st.info(f"**Título do documento:** Relatório de participantes torneio ARO Rio do Sul - {data_formatada} ({len(df_confirmados)} aves)")
 
-    bg_cor = "#DCFCE7" if tem_gta else "#FEE2E2"
-    borda_cor = "#16A34A" if tem_gta else "#DC2626"
-    texto_cor = "#14532D" if tem_gta else "#7F1D1D"
-    icone_status = "✅" if tem_gta else "❌"
+        with col_r2:
+            pdf_relatorio = gerar_pdf_relatorio_participantes(df_confirmados, torneio_data)
+            st.download_button(
+                label="📥 Baixar Relatório Geral (PDF)",
+                data=pdf_relatorio,
+                file_name=f"Relatorio_Participantes_ARO_{torneio_data.strftime('%d_%m_%Y')}.pdf",
+                mime="application/pdf",
+                use_container_width=True,
+                type="primary"
+            )
 
-    c_linha, c_sel = st.columns([5.5, 2])
+        with st.expander("👁️ Visualizar Prévia da Lista de Participantes"):
+            df_previa = df_confirmados[["Proprietário", "Nome da Ave", "Espécie", "Anilha"]].copy()
+            df_previa.columns = ["Proprietário", "Ave", "Espécie", "Anilha"]
+            st.dataframe(df_previa.sort_values(by=["Proprietário", "Espécie"]), hide_index=True, use_container_width=True)
 
-    with c_linha:
-        st.markdown(
-            f"""
-            <div style="
-                background-color: {bg_cor};
-                border-left: 6px solid {borda_cor};
-                border-radius: 6px;
-                padding: 10px 14px;
-                color: {texto_cor};
-                font-weight: bold;
-                display: flex;
-                justify-content: space-between;
-                align-items: center;
-                margin-bottom: 4px;
-            ">
-                <span>{icone_status} {prop}</span>
-                <span style="font-size: 13px; opacity: 0.9;">{qtd_aves_prop} ave(s)</span>
-            </div>
-            """,
-            unsafe_allow_html=True
+        st.markdown("---")
+
+        # =========================================================================================
+        # FUNÇÃO 2: TABELA DE CONTROLE DE GTA (VERMELHO = NÃO | VERDE = SIM) + RELATÓRIO SEM GTA
+        # =========================================================================================
+        st.markdown("### 📋 2. Tabela de Controle de GTA")
+        st.caption("Cada proprietário aparece apenas uma vez na lista. A alteração salva automaticamente.")
+
+        proprietarios_unicos = sorted(
+            df_confirmados["Proprietário"].dropna().astype(str).str.strip().str.upper().unique().tolist()
         )
 
-    with c_sel:
-        nova_opcao = st.selectbox(
-            label=f"GTA_{prop}",
-            options=["Não", "Sim"],
-            index=1 if tem_gta else 0,
-            key=f"sel_gta_{i}_{prop}",
-            label_visibility="collapsed"
-        )
-        if nova_opcao != status_atual:
-            st.session_state["controle_gta_dados"][prop] = nova_opcao
+        alterou_novo = False
+        for prop in proprietarios_unicos:
+            if prop not in gta_dict:
+                gta_dict[prop] = "Não"
+                alterou_novo = True
+        if alterou_novo:
             salvar_dados_gta()
-            st.rerun()
+
+        lista_sem_gta = [p for p in proprietarios_unicos if gta_dict.get(p, "Não") != "Sim"]
+        total_props = len(proprietarios_unicos)
+        qtd_sem_gta = len(lista_sem_gta)
+        qtd_com_gta = total_props - qtd_sem_gta
+
+        cg1, cg2, cg3 = st.columns(3)
+        cg1.metric("👥 Total de Proprietários", total_props)
+        cg2.metric("🟢 Com GTA (Sim)", qtd_com_gta)
+        cg3.metric("🔴 Sem GTA (Não)", qtd_sem_gta)
+
+        # Botão para baixar o relatório somente de quem está em VERMELHO (sem GTA)
+        if qtd_sem_gta > 0:
+            pdf_sem_gta = gerar_pdf_sem_gta(lista_sem_gta, df_confirmados, torneio_data)
+            st.download_button(
+                label=f"🚨 Baixar Relatório de Pessoas SEM GTA ({qtd_sem_gta} proprietário(s) em vermelho)",
+                data=pdf_sem_gta,
+                file_name=f"Relatorio_SEM_GTA_ARO_{torneio_data.strftime('%d_%m_%Y')}.pdf",
+                mime="application/pdf",
+                use_container_width=True
+            )
+        else:
+            st.success("🎉 Todos os proprietários inscritos já estão com a GTA confirmada (Verde)!")
+
+        st.write("")
+
+        h1, h2 = st.columns([5.5, 2])
+        h1.markdown("**PROPRIETÁRIO (ÚNICO)**")
+        h2.markdown("**GTA**")
+
+        for i, prop in enumerate(proprietarios_unicos):
+            qtd_aves_prop = len(df_confirmados[df_confirmados["Proprietário"].astype(str).str.strip().str.upper() == prop])
+            status_atual = gta_dict.get(prop, "Não")
+            tem_gta = (status_atual == "Sim")
+
+            bg_cor = "#DCFCE7" if tem_gta else "#FEE2E2"
+            borda_cor = "#16A34A" if tem_gta else "#DC2626"
+            texto_cor = "#14532D" if tem_gta else "#7F1D1D"
+            icone_status = "✅" if tem_gta else "❌"
+
+            c_linha, c_sel = st.columns([5.5, 2])
+
+            with c_linha:
+                st.markdown(
+                    f"""
+                    <div style="
+                        background-color: {bg_cor};
+                        border-left: 6px solid {borda_cor};
+                        border-radius: 6px;
+                        padding: 10px 14px;
+                        color: {texto_cor};
+                        font-weight: bold;
+                        display: flex;
+                        justify-content: space-between;
+                        align-items: center;
+                        margin-bottom: 4px;
+                    ">
+                        <span>{icone_status} {prop}</span>
+                        <span style="font-size: 13px; opacity: 0.9;">{qtd_aves_prop} ave(s)</span>
+                    </div>
+                    """,
+                    unsafe_allow_html=True
+                )
+
+            with c_sel:
+                nova_opcao = st.selectbox(
+                    label=f"GTA_{prop}",
+                    options=["Não", "Sim"],
+                    index=1 if tem_gta else 0,
+                    key=f"sel_gta_{i}_{prop}",
+                    label_visibility="collapsed"
+                )
+                if nova_opcao != status_atual:
+                    st.session_state["controle_gta_dados"][prop] = nova_opcao
+                    salvar_dados_gta()
+                    st.rerun()
 
 # =========================================================================================
-# 5. CENTRAL DE BACKUP MANUAL E UPLOAD DO CONTROLE DE GTA (EXCLUSIVO MASTER)
+# 5. CENTRAL DE BACKUP COMPLETO DA PÁGINA ADM E TORNEIO (EXCLUSIVO MASTER)
 # =========================================================================================
 if role_atual == "master":
     st.markdown("---")
-    st.markdown("### 💾 3. Backup Manual e Restauração do Controle de GTA")
-    st.caption("Salve uma cópia de segurança das marcações de GTA no seu computador/celular ou restaure um arquivo salvo anteriormente.")
+    st.markdown("### 💾 3. Backup Completo da Administração (Torneio + GTA)")
+    st.caption("Salva uma cópia de segurança completa de toda a página ADM: inscrições confirmadas, pendentes, data do evento e controle de GTA.")
 
     col_b1, col_b2 = st.columns(2)
 
     with col_b1:
-        st.markdown("**Exportar Dados de GTA**")
-        pacote_backup_gta = {
-            "controle_gta": st.session_state["controle_gta_dados"],
-            "data_evento": torneio_data
+        st.markdown("**Exportar Backup Completo**")
+        pacote_backup_completo = {
+            "confirmados": st.session_state["dados_torneios_internos"],
+            "pendentes": st.session_state["inscricoes_pendentes_aro"],
+            "data_evento": st.session_state["torneio_ativo_data"],
+            "controle_gta": st.session_state["controle_gta_dados"]
         }
-        buffer_pkl_gta = pickle.dumps(pacote_backup_gta)
+        buffer_pkl_completo = pickle.dumps(pacote_backup_completo)
+        nome_data = torneio_data.strftime('%d_%m_%Y') if torneio_data else "geral"
         st.download_button(
-            label="📥 Baixar Backup do Controle de GTA (.PKL)",
-            data=buffer_pkl_gta,
-            file_name=f"backup_gta_aro_{torneio_data.strftime('%d_%m_%Y')}.pkl",
+            label="📥 Baixar Backup Completo ADM (.PKL)",
+            data=buffer_pkl_completo,
+            file_name=f"backup_completo_adm_aro_{nome_data}.pkl",
             mime="application/octet-stream",
             use_container_width=True
         )
 
     with col_b2:
-        st.markdown("**Restaurar Backup de GTA**")
-        arq_gta_up = st.file_uploader("Selecione o arquivo '.pkl' de GTA:", type=["pkl"], key="uploader_backup_gta")
-        if arq_gta_up is not None:
+        st.markdown("**Restaurar Backup Completo**")
+        arq_adm_up = st.file_uploader("Selecione o arquivo '.pkl' de backup completo:", type=["pkl"], key="uploader_backup_adm_completo")
+        if arq_adm_up is not None:
             try:
-                dados_gta_imp = pickle.load(arq_gta_up)
-                if "controle_gta" in dados_gta_imp and isinstance(dados_gta_imp["controle_gta"], dict):
-                    if st.button("🔄 Confirmar Restauração do Controle de GTA", use_container_width=True, type="primary"):
-                        st.session_state["controle_gta_dados"] = dados_gta_imp["controle_gta"]
-                        salvar_dados_gta()
-                        st.success("✅ Controle de GTA restaurado com sucesso!")
+                dados_imp = pickle.load(arq_adm_up)
+                if "confirmados" in dados_imp and "controle_gta" in dados_imp:
+                    if st.button("🔄 Confirmar Restauração Completa", use_container_width=True, type="primary"):
+                        st.session_state["dados_torneios_internos"] = dados_imp["confirmados"]
+                        st.session_state["inscricoes_pendentes_aro"] = dados_imp.get(
+                            "pendentes",
+                            pd.DataFrame(columns=["Proprietário", "Nome da Ave", "Espécie", "Anilha", "Valor", "Clube"])
+                        )
+                        st.session_state["torneio_ativo_data"] = dados_imp.get("data_evento", None)
+                        st.session_state["controle_gta_dados"] = dados_imp["controle_gta"]
+                        salvar_tudo_adm()
+                        st.success("✅ Todos os dados da Administração (Inscrições + GTA) foram restaurados!")
                         st.rerun()
                 else:
-                    st.error("❌ Arquivo inválido! Selecione um backup gerado na aba ADM.")
+                    st.error("❌ Arquivo inválido! Selecione um backup completo gerado nesta página.")
             except Exception as e:
                 st.error(f"❌ Erro ao ler o arquivo: {e}")
