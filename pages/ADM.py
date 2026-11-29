@@ -165,8 +165,6 @@ def gerar_pdf_relatorio_participantes(df_inscritos, data_torneio):
     c.save()
     buf.seek(0)
     return buf
-
-
 def gerar_pdf_sem_gta(lista_sem_gta, df_inscritos, data_torneio):
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=A4)
@@ -212,21 +210,21 @@ def gerar_pdf_sem_gta(lista_sem_gta, df_inscritos, data_torneio):
     y_atual = desenhar_cabecalho_gta(pagina_atual)
     alt_linha = 0.68 * cm
 
-    for idx, prop in enumerate(lista_sem_gta):
+    for idx, prop in enumerate(sorted(lista_sem_gta)):
         y_atual -= alt_linha
         if y_atual < 1.8 * cm:
             c.showPage()
             pagina_atual += 1
             y_atual = desenhar_cabecalho_gta(pagina_atual) - alt_linha
 
-        c.setFillColor(colors.HexColor("#FEF2F2") if idx % 2 == 0 else colors.white)
+        qtd_aves = len(df_inscritos[df_inscritos["Proprietário"].astype(str).str.strip().str.upper() == prop])
+
+        c.setFillColor(colors.HexColor("#FEE2E2") if idx % 2 == 0 else colors.HexColor("#FECACA"))
         c.rect(margem_x, y_atual, largura_util, alt_linha, stroke=0, fill=1)
 
         c.setStrokeColor(colors.HexColor("#FCA5A5"))
         c.setLineWidth(0.5)
         c.rect(margem_x, y_atual, largura_util, alt_linha, stroke=1, fill=0)
-
-        qtd_aves = len(df_inscritos[df_inscritos["Proprietário"].astype(str).str.strip().str.upper() == prop])
 
         c.setFillColor(colors.HexColor("#7F1D1D"))
         c.setFont("Helvetica-Bold", 9)
@@ -239,6 +237,7 @@ def gerar_pdf_sem_gta(lista_sem_gta, df_inscritos, data_torneio):
     c.save()
     buf.seek(0)
     return buf
+
 # =========================================================================================
 # 4. CABEÇALHO DA PÁGINA ADM
 # =========================================================================================
@@ -313,7 +312,6 @@ else:
         cg2.metric("🟢 Com GTA (Sim)", qtd_com_gta)
         cg3.metric("🔴 Sem GTA (Não)", qtd_sem_gta)
 
-        # Botão para baixar o relatório somente de quem está em VERMELHO (sem GTA)
         if qtd_sem_gta > 0:
             pdf_sem_gta = gerar_pdf_sem_gta(lista_sem_gta, df_confirmados, torneio_data)
             st.download_button(
@@ -325,7 +323,6 @@ else:
             )
         else:
             st.success("🎉 Todos os proprietários inscritos já estão com a GTA confirmada (Verde)!")
-
         st.write("")
 
         h1, h2 = st.columns([5.5, 2])
@@ -387,6 +384,13 @@ if role_atual == "master":
     st.markdown("### 💾 3. Backup Completo da Administração (Torneio + GTA)")
     st.caption("Salva uma cópia de segurança completa de toda a página ADM: inscrições confirmadas, pendentes, data do evento e controle de GTA.")
 
+    if "reset_up_adm" not in st.session_state:
+        st.session_state["reset_up_adm"] = 0
+
+    if st.session_state.get("msg_backup_adm_ok", False):
+        st.success("✅ Backup restaurado com sucesso! Todos os dados (Inscrições + GTA) foram carregados.")
+        st.session_state["msg_backup_adm_ok"] = False
+
     col_b1, col_b2 = st.columns(2)
 
     with col_b1:
@@ -409,23 +413,40 @@ if role_atual == "master":
 
     with col_b2:
         st.markdown("**Restaurar Backup Completo**")
-        arq_adm_up = st.file_uploader("Selecione o arquivo '.pkl' de backup completo:", type=["pkl"], key="uploader_backup_adm_completo")
+        arq_adm_up = st.file_uploader(
+            "Selecione o arquivo '.pkl' de backup completo:",
+            type=["pkl"],
+            key=f"uploader_backup_adm_{st.session_state['reset_up_adm']}"
+        )
+
         if arq_adm_up is not None:
             try:
-                dados_imp = pickle.load(arq_adm_up)
-                if "confirmados" in dados_imp and "controle_gta" in dados_imp:
+                bytes_arquivo = arq_adm_up.getvalue()
+                dados_imp = pickle.loads(bytes_arquivo)
+
+                if isinstance(dados_imp, dict) and ("confirmados" in dados_imp or "controle_gta" in dados_imp):
+                    qtd_conf = len(dados_imp.get("confirmados", []))
+                    qtd_gta = len(dados_imp.get("controle_gta", {}))
+                    st.info(f"📦 Arquivo válido detectado: **{qtd_conf} ave(s)** confirmada(s) e **{qtd_gta} registro(s)** de GTA.")
+
                     if st.button("🔄 Confirmar Restauração Completa", use_container_width=True, type="primary"):
-                        st.session_state["dados_torneios_internos"] = dados_imp["confirmados"]
+                        st.session_state["dados_torneios_internos"] = dados_imp.get(
+                            "confirmados",
+                            pd.DataFrame(columns=["Proprietário", "Nome da Ave", "Espécie", "Anilha", "Estaca", "Valor", "Clube"])
+                        )
                         st.session_state["inscricoes_pendentes_aro"] = dados_imp.get(
                             "pendentes",
                             pd.DataFrame(columns=["Proprietário", "Nome da Ave", "Espécie", "Anilha", "Valor", "Clube"])
                         )
                         st.session_state["torneio_ativo_data"] = dados_imp.get("data_evento", None)
-                        st.session_state["controle_gta_dados"] = dados_imp["controle_gta"]
+                        st.session_state["controle_gta_dados"] = dados_imp.get("controle_gta", {})
+
                         salvar_tudo_adm()
-                        st.success("✅ Todos os dados da Administração (Inscrições + GTA) foram restaurados!")
+
+                        st.session_state["reset_up_adm"] += 1
+                        st.session_state["msg_backup_adm_ok"] = True
                         st.rerun()
                 else:
-                    st.error("❌ Arquivo inválido! Selecione um backup completo gerado nesta página.")
+                    st.error("❌ Arquivo inválido! Este arquivo não corresponde a um backup completo da página ADM.")
             except Exception as e:
-                st.error(f"❌ Erro ao ler o arquivo: {e}")
+                st.error(f"❌ Erro ao ler o arquivo de backup: {e}")
