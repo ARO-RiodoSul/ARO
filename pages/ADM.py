@@ -325,6 +325,10 @@ else:
             st.success("🎉 Todos os proprietários inscritos já estão com a GTA confirmada (Verde)!")
         st.write("")
 
+        if "versao_gta_ui" not in st.session_state:
+            st.session_state["versao_gta_ui"] = 0
+        v_gta = st.session_state["versao_gta_ui"]
+
         h1, h2 = st.columns([5.5, 2])
         h1.markdown("**PROPRIETÁRIO (ÚNICO)**")
         h2.markdown("**GTA**")
@@ -368,7 +372,7 @@ else:
                     label=f"GTA_{prop}",
                     options=["Não", "Sim"],
                     index=1 if tem_gta else 0,
-                    key=f"sel_gta_{i}_{prop}",
+                    key=f"sel_gta_{v_gta}_{i}_{prop}",
                     label_visibility="collapsed"
                 )
                 if nova_opcao != status_atual:
@@ -399,7 +403,7 @@ if role_atual == "master":
             "confirmados": st.session_state["dados_torneios_internos"],
             "pendentes": st.session_state["inscricoes_pendentes_aro"],
             "data_evento": st.session_state["torneio_ativo_data"],
-            "controle_gta": st.session_state["controle_gta_dados"]
+            "controle_gta": dict(st.session_state["controle_gta_dados"])
         }
         buffer_pkl_completo = pickle.dumps(pacote_backup_completo)
         nome_data = torneio_data.strftime('%d_%m_%Y') if torneio_data else "geral"
@@ -426,8 +430,9 @@ if role_atual == "master":
 
                 if isinstance(dados_imp, dict) and ("confirmados" in dados_imp or "controle_gta" in dados_imp):
                     qtd_conf = len(dados_imp.get("confirmados", []))
-                    qtd_gta = len(dados_imp.get("controle_gta", {}))
-                    st.info(f"📦 Arquivo válido detectado: **{qtd_conf} ave(s)** confirmada(s) e **{qtd_gta} registro(s)** de GTA.")
+                    gta_lido = dados_imp.get("controle_gta", {})
+                    qtd_sim = sum(1 for v in gta_lido.values() if v == "Sim")
+                    st.info(f"📦 Arquivo válido: **{qtd_conf} ave(s)** | **{qtd_sim} proprietário(s) com GTA (Sim)**.")
 
                     if st.button("🔄 Confirmar Restauração Completa", use_container_width=True, type="primary"):
                         st.session_state["dados_torneios_internos"] = dados_imp.get(
@@ -439,10 +444,16 @@ if role_atual == "master":
                             pd.DataFrame(columns=["Proprietário", "Nome da Ave", "Espécie", "Anilha", "Valor", "Clube"])
                         )
                         st.session_state["torneio_ativo_data"] = dados_imp.get("data_evento", None)
-                        st.session_state["controle_gta_dados"] = dados_imp.get("controle_gta", {})
+                        
+                        # Normaliza os nomes em maiúsculo para bater 100% com a tabela
+                        gta_normalizado = {
+                            str(k).strip().upper(): v for k, v in gta_lido.items()
+                        }
+                        st.session_state["controle_gta_dados"] = gta_normalizado
 
                         salvar_tudo_adm()
 
+                        st.session_state["versao_gta_ui"] = st.session_state.get("versao_gta_ui", 0) + 1
                         st.session_state["reset_up_adm"] += 1
                         st.session_state["msg_backup_adm_ok"] = True
                         st.rerun()
