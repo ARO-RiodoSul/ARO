@@ -1,6 +1,7 @@
 import streamlit as st
 import pandas as pd
-import datetime, random, io, pickle, os
+import datetime, random, io, pickle, os, json
+import streamlit.components.v1 as components
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
 from reportlab.lib.units import cm
@@ -149,56 +150,33 @@ if torneio_data is not None:
             st.download_button(
                 label="📥 Baixar Imagem das Estatísticas para o Celular / PC",
                 data=buf_whats,
-                file_name="estatisticas_torneio_aro.png",
+                file_name=f"Estatisticas_ARO_{torneio_data.strftime('%d_%m_%Y')}.png",
                 mime="image/png",
-                use_container_width=True,
-                type="primary"
+                use_container_width=True
             )
 if is_admin and torneio_data is not None:
     st.write("---")
-    st.markdown("### 📩 Inscrições Pendentes de Aprovação")
+    st.markdown("### ⏳ Solicitações Pendentes de Aprovação")
 
-    if "whats_ultima_aprovacao" in st.session_state and st.session_state["whats_ultima_aprovacao"]:
-        import streamlit.components.v1 as components
-        import json
-
+    if st.session_state.get("whats_ultima_aprovacao"):
         dados_w = st.session_state["whats_ultima_aprovacao"]
-        st.success(f"✅ Inscrição de **{dados_w['proprietario']}** ({dados_w['ave']}) confirmada na **Estaca {dados_w['estaca']}**!")
+        st.success(f"✅ Inscrição de **{dados_w['proprietario']}** ({dados_w['ave']} — Estaca **{dados_w['estaca']}**) aprovada!")
         st.code(dados_w["texto"], language=None)
-
         texto_js = json.dumps(dados_w["texto"])
         components.html(
             f"""
-            <button id="btnCopyAro" onclick='
-                const txt = {texto_js};
-                if (navigator.clipboard && window.isSecureContext) {{
-                    navigator.clipboard.writeText(txt);
-                }} else {{
-                    const ta = document.createElement("textarea");
-                    ta.value = txt;
-                    ta.style.position = "fixed";
-                    ta.style.left = "-9999px";
-                    document.body.appendChild(ta);
-                    ta.focus();
-                    ta.select();
-                    document.execCommand("copy");
-                    document.body.removeChild(ta);
-                }}
-                const btn = document.getElementById("btnCopyAro");
-                btn.innerText = "✅ TEXTO COPIADO! AGORA É SÓ COLAR NO WHATSAPP";
-                btn.style.backgroundColor = "#0E9F6E";
-            ' style="
-                width: 100%;
-                padding: 14px 16px;
-                background-color: #1E3A8A;
-                color: #FFFFFF;
-                border: none;
-                border-radius: 8px;
-                font-size: 16px;
-                font-weight: bold;
-                cursor: pointer;
-                font-family: sans-serif;
-            ">📋 COPIAR MENSAGEM DA INSCRIÇÃO</button>
+            <button onclick='navigator.clipboard.writeText({texto_js}); this.innerText="✅ COPIADO PARA O WHATSAPP!"; this.style.backgroundColor="#15803D";'
+                style="
+                    width: 100%;
+                    padding: 12px;
+                    background-color: #16A34A;
+                    color: white;
+                    border: none;
+                    border-radius: 8px;
+                    font-size: 16px;
+                    font-weight: bold;
+                    cursor: pointer;
+                ">📋 COPIAR MENSAGEM DA INSCRIÇÃO</button>
             """,
             height=62
         )
@@ -266,7 +244,8 @@ if is_admin and torneio_data is not None:
                         f"📋 *ESPÉCIE:* {esp_up}\n"
                         f"🏷️ *ANILHA:* {ani_up}\n"
                         f"📍 *ESTACA:* {int(sorteio)}\n"
-                        f"💰 *VALOR:* {valor_fmt}"
+                        f"💰 *VALOR:* {valor_fmt}\n\n"
+                        f"⚠️ *ATENÇÃO:* NA HORA DA RETIRADA DA FICHA NO DIA DO EVENTO INFORME A ESPÉCIE E O NÚMERO DA SUA ESTACA *\"{int(sorteio)}\"*"
                     )
                     st.session_state["whats_ultima_aprovacao"] = {
                         "proprietario": prop_up,
@@ -339,64 +318,81 @@ if torneio_data is not None:
                     salvar_dados_fisicos()
                     st.session_state["sucesso_inscricao_socio"] = True
                     st.rerun()
-
     st.write("---")
     st.markdown("### 🏆 Competidores Confirmados por Categoria")
     abas = st.tabs(especies_validas)
     for i, esp in enumerate(especies_validas):
         with abas[i]:
-            df_f = df_inscritos_atual[df_inscritos_atual["Espécie"].str.upper() == esp.upper()] if not df_inscritos_atual.empty else pd.DataFrame()
+            df_f = df_inscritos_atual[df_inscritos_atual["Espécie"].str.upper() == esp.upper()].copy() if not df_inscritos_atual.empty else pd.DataFrame()
             if df_f.empty:
-                st.caption("Sem competidores confirmados.")
+                st.caption("Sem inscritos nesta modalidade.")
             else:
-                st.dataframe(
-                    df_f.sort_values(by="Estaca"),
-                    hide_index=True,
-                    column_config={
-                        "Estaca": st.column_config.NumberColumn("Estaca", format="%d"),
-                        "Valor": st.column_config.NumberColumn("Valor (R$)", format="%.2f")
-                    },
-                    use_container_width=True
-                )
-def gerar_pdf_fichas_canvas(df_inscritos, data_torneio):
+                df_f["Estaca"] = pd.to_numeric(df_f["Estaca"], errors="coerce").fillna(0).astype(int)
+                df_f = df_f.sort_values(by="Estaca").reset_index(drop=True)
+                cols_mostrar = ["Estaca", "Proprietário", "Nome da Ave", "Anilha", "Clube"]
+                if is_admin and "Valor" in df_f.columns:
+                    cols_mostrar.append("Valor")
+                st.dataframe(df_f[cols_mostrar], hide_index=True, use_container_width=True)
+
+                if is_admin:
+                    with st.expander(f"🗑️ Remover inscrição em {esp}"):
+                        opcoes_rem = [
+                            f"Estaca {int(r['Estaca'])} - {r['Proprietário']} ({r['Nome da Ave']})"
+                            for _, r in df_f.iterrows()
+                        ]
+                        esc_rem = st.selectbox("Selecione para remover:", opcoes_rem, key=f"sel_rem_{esp}")
+                        if st.button("Confirmar Remoção", key=f"btn_rem_{esp}", type="primary"):
+                            idx_rem = opcoes_rem.index(esc_rem)
+                            row_alvo = df_f.iloc[idx_rem]
+                            mask_manter = ~(
+                                (df_inscritos_atual["Espécie"].str.upper() == esp.upper()) &
+                                (pd.to_numeric(df_inscritos_atual["Estaca"], errors="coerce") == int(row_alvo["Estaca"])) &
+                                (df_inscritos_atual["Anilha"].str.upper() == str(row_alvo["Anilha"]).upper())
+                            )
+                            st.session_state["dados_torneios_internos"] = df_inscritos_atual[mask_manter].reset_index(drop=True)
+                            salvar_dados_fisicos()
+                            st.success("Inscrição removida!")
+                            st.rerun()
+
+# =========================================================================================
+# 🖨️ FUNÇÃO GERADORA DE FICHAS EM PDF (16 POR FOLHA A4 - 10,1 x 3,2 CM)
+# =========================================================================================
+def gerar_pdf_fichas_canvas(df_dados, data_evento):
     buf = io.BytesIO()
     canvas_obj = canvas.Canvas(buf, pagesize=A4)
     largura_a4, altura_a4 = A4
-    data_str = data_torneio.strftime('%d/%m/%Y') if data_torneio else ""
 
-    # 10,1 cm x 3,2 cm garante 0,4 cm de margem lateral segura na folha A4 (21,0 cm)
     f_w = 10.1 * cm
     f_h = 3.2 * cm
+    pad_x = 0.28 * cm
 
-    m_x = (largura_a4 - (2 * f_w)) / 2.0
-    m_y = (altura_a4 - (8 * f_h)) / 2.0
+    margem_x = (largura_a4 - (2 * f_w)) / 2.0
+    margem_y = (altura_a4 - (8 * f_h)) / 2.0
+    data_str = data_evento.strftime("%d/%m/%Y") if data_evento else ""
 
-    for idx, r in df_inscritos.reset_index(drop=True).iterrows():
-        pos = idx % 16
-        if pos == 0 and idx > 0:
+    for i, (_, r) in enumerate(df_dados.iterrows()):
+        pos_na_pagina = i % 16
+        if i > 0 and pos_na_pagina == 0:
             canvas_obj.showPage()
 
-        col = pos % 2
-        lin = 7 - (pos // 2)
-        x = m_x + (col * f_w)
-        y = m_y + (lin * f_h)
+        col = pos_na_pagina % 2
+        lin = pos_na_pagina // 2
 
-        clube_ficha = "ARO" if str(r.get("Clube", "")).strip().upper() == "ARO" else "OUTRO"
-        v_str = "R$ 25,00" if clube_ficha == "ARO" else "R$ 35,00"
-        est_str = str(int(r['Estaca'])).upper() if 'Estaca' in r and not pd.isna(r['Estaca']) else 'N/A'
-        especie_str = str(r.get('Espécie', '')).strip().upper()
-        prop_str = str(r.get('Proprietário', '')).strip().upper()[:32]
-        anel_str = str(r.get('Anilha', '')).strip().upper()[:28]
-        ave_str = str(r.get('Nome da Ave', '')).strip().upper()[:17]
+        x = margem_x + (col * f_w)
+        y = altura_a4 - margem_y - ((lin + 1) * f_h)
 
         canvas_obj.setStrokeColor(colors.black)
-        canvas_obj.setFillColor(colors.black)
-
-        # Borda externa da etiqueta
-        canvas_obj.setLineWidth(0.6)
+        canvas_obj.setLineWidth(0.8)
         canvas_obj.rect(x, y, f_w, f_h, stroke=1, fill=0)
 
-        pad_x = 0.22 * cm
+        especie_str = str(r.get("Espécie", "")).strip().upper()[:22]
+        prop_str = str(r.get("Proprietário", "")).strip().upper()[:26]
+        anel_str = str(r.get("Anilha", "")).strip().upper()[:24]
+        ave_str = str(r.get("Nome da Ave", "")).strip().upper()[:16]
+        clube_ficha = str(r.get("Clube", "")).strip().upper()[:10]
+        est_str = str(int(r.get("Estaca", 0)))
+        val_num = float(r.get("Valor", 0.0))
+        v_str = f"R$ {val_num:.2f}".replace(".", ",")
 
         # 1. TOPO: Espécie automática + Valor (100% CAIXA ALTA)
         y_esp = y + 2.75 * cm
@@ -415,7 +411,6 @@ def gerar_pdf_fichas_canvas(df_inscritos, data_torneio):
         canvas_obj.line(x + pad_x + w_lbl_prop, y_prop - 0.05 * cm, x + f_w - pad_x, y_prop - 0.05 * cm)
         canvas_obj.setFont("Helvetica-Bold", 9.5)
         canvas_obj.drawString(x + pad_x + w_lbl_prop + 0.1 * cm, y_prop, prop_str)
-
         # 3. LINHA Nº. ANEL COMPLETO (100% CAIXA ALTA)
         y_anel = y + 1.55 * cm
         canvas_obj.setFont("Helvetica-BoldOblique", 9.5)
@@ -475,6 +470,7 @@ def gerar_pdf_fichas_canvas(df_inscritos, data_torneio):
     canvas_obj.save()
     buf.seek(0)
     return buf
+
 if role_atual == "master":
     st.write("---")
     st.markdown("### ⚙️ Painel de Controle de Eventos (Master)")
@@ -488,7 +484,9 @@ if role_atual == "master":
             st.session_state["controle_gta_dados"] = {}
             if os.path.exists("controle_gta.pkl"):
                 os.remove("controle_gta.pkl")
-            salvar_dados_fisicos(); st.success("Torneio liberado!"); st.rerun()
+            salvar_dados_fisicos()
+            st.success("Torneio liberado!")
+            st.rerun()
     else:
         cbt1, cbt2 = st.columns(2)
         with cbt1:
@@ -552,59 +550,6 @@ if role_atual == "master":
                     st.session_state["controle_gta_dados"] = {}
                     if os.path.exists("controle_gta.pkl"):
                         os.remove("controle_gta.pkl")
-                    salvar_dados_fisicos(); st.success("Torneio encerrado e controle de GTA limpo!"); st.rerun()
-
-        if not df_inscritos_atual.empty:
-            st.write("---")
-            st.markdown("### 🗑️ Cancelamento Manual Individual")
-            opc_lista = [f"[{str(r['Espécie']).upper()}] Estaca {r['Estaca']} - {str(r['Nome da Ave']).upper()} ({str(r['Proprietário']).upper()})" for _, r in df_inscritos_atual.iterrows()]
-            sel_cancelar = st.selectbox("Selecione a inscrição que deseja remover:", opc_lista)
-            if st.button("🗑️ Remover Inscrição Selecionada", use_container_width=True):
-                idx_remover = opc_lista.index(sel_cancelar)
-                st.session_state["dados_torneios_internos"] = df_inscritos_atual.drop(idx_remover).reset_index(drop=True)
-                salvar_dados_fisicos()
-                st.warning("Inscrição removida com sucesso!")
-                st.rerun()
-
-    # =========================================================================================
-    # 💾 CENTRAL DE BACKUP E RESTAURAÇÃO DO TORNEIO (EXCLUSIVO MASTER)
-    # =========================================================================================
-    st.write("---")
-    st.markdown("### 💾 Central de Backup do Torneio")
-    st.caption("Salve uma cópia de segurança das inscrições confirmadas, pendentes e da data do evento.")
-    
-    col_tback_1, col_tback_2 = st.columns(2)
-    with col_tback_1:
-        st.markdown("**Exportar Dados do Torneio**")
-        pacote_backup_torneio = {
-            "confirmados": st.session_state["dados_torneios_internos"],
-            "pendentes": st.session_state["inscricoes_pendentes_aro"],
-            "data_evento": st.session_state["torneio_ativo_data"]
-        }
-        buffer_pkl_torneio = pickle.dumps(pacote_backup_torneio)
-        st.download_button(
-            label="📥 Baixar Backup do Torneio (.PKL)",
-            data=buffer_pkl_torneio,
-            file_name="backup_torneio_aro.pkl",
-            mime="application/octet-stream",
-            use_container_width=True
-        )
-
-    with col_tback_2:
-        st.markdown("**Importar Arquivo de Backup**")
-        arq_torneio_up = st.file_uploader("Selecione o arquivo '.pkl' para restaurar:", type=["pkl"], key="uploader_backup_torneio")
-        if arq_torneio_up is not None:
-            try:
-                dados_t_imp = pickle.load(arq_torneio_up)
-                if "confirmados" in dados_t_imp and "pendentes" in dados_t_imp and "data_evento" in dados_t_imp:
-                    if st.button("🔄 Confirmar Restauração do Torneio", use_container_width=True, type="primary"):
-                        st.session_state["dados_torneios_internos"] = dados_t_imp["confirmados"]
-                        st.session_state["inscricoes_pendentes_aro"] = dados_t_imp["pendentes"]
-                        st.session_state["torneio_ativo_data"] = dados_t_imp["data_evento"]
-                        salvar_dados_fisicos()
-                        st.success("✅ Torneio restaurado com sucesso!")
-                        st.rerun()
-                else:
-                    st.error("❌ Arquivo de backup inválido ou incompleto.")
-            except Exception as e:
-                st.error(f"❌ Erro ao ler o arquivo: {e}")
+                    salvar_dados_fisicos()
+                    st.warning("Torneio encerrado!")
+                    st.rerun()
