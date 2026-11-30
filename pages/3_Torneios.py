@@ -553,3 +553,73 @@ if role_atual == "master":
                     salvar_dados_fisicos()
                     st.warning("Torneio encerrado!")
                     st.rerun()
+    st.write("---")
+    st.markdown("### 💾 Central de Backup do Torneio (Master)")
+    st.caption("Exporte ou restaure uma cópia de segurança das inscrições confirmadas, pendentes e da data do torneio.")
+
+    if "reset_up_torneio" not in st.session_state:
+        st.session_state["reset_up_torneio"] = 0
+
+    if st.session_state.get("msg_backup_torneio_ok", False):
+        st.success("✅ Backup do torneio restaurado com sucesso!")
+        st.session_state["msg_backup_torneio_ok"] = False
+
+    cbk1, cbk2 = st.columns(2)
+
+    with cbk1:
+        st.markdown("**Exportar Backup do Torneio**")
+        pacote_bkp_torneio = {
+            "confirmados": st.session_state["dados_torneios_internos"],
+            "pendentes": st.session_state["inscricoes_pendentes_aro"],
+            "data_evento": st.session_state["torneio_ativo_data"],
+            "controle_gta": dict(st.session_state.get("controle_gta_dados", {}))
+        }
+        buf_bkp_t = pickle.dumps(pacote_bkp_torneio)
+        nome_dt_t = torneio_data.strftime("%d_%m_%Y") if torneio_data else "geral"
+        st.download_button(
+            label="📥 Baixar Backup do Torneio (.PKL)",
+            data=buf_bkp_t,
+            file_name=f"backup_torneio_aro_{nome_dt_t}.pkl",
+            mime="application/octet-stream",
+            use_container_width=True
+        )
+
+    with cbk2:
+        st.markdown("**Restaurar Backup do Torneio**")
+        arq_up_t = st.file_uploader(
+            "Selecione o arquivo '.pkl' de backup:",
+            type=["pkl"],
+            key=f"uploader_bkp_torneio_{st.session_state['reset_up_torneio']}"
+        )
+
+        if arq_up_t is not None:
+            try:
+                dados_lidos_t = pickle.loads(arq_up_t.getvalue())
+                if isinstance(dados_lidos_t, dict) and ("confirmados" in dados_lidos_t or "data_evento" in dados_lidos_t):
+                    qtd_c_t = len(dados_lidos_t.get("confirmados", []))
+                    st.info(f"📦 Backup válido: **{qtd_c_t} ave(s)** confirmada(s).")
+
+                    if st.button("🔄 Restaurar Dados do Torneio", key="btn_restaurar_bkp_t", use_container_width=True, type="primary"):
+                        st.session_state["dados_torneios_internos"] = dados_lidos_t.get(
+                            "confirmados",
+                            pd.DataFrame(columns=["Proprietário", "Nome da Ave", "Espécie", "Anilha", "Estaca", "Valor", "Clube"])
+                        )
+                        st.session_state["inscricoes_pendentes_aro"] = dados_lidos_t.get(
+                            "pendentes",
+                            pd.DataFrame(columns=["Proprietário", "Nome da Ave", "Espécie", "Anilha", "Valor", "Clube"])
+                        )
+                        st.session_state["torneio_ativo_data"] = dados_lidos_t.get("data_evento", None)
+
+                        if "controle_gta" in dados_lidos_t:
+                            st.session_state["controle_gta_dados"] = dict(dados_lidos_t["controle_gta"])
+                            with open("controle_gta.pkl", "wb") as f_gta:
+                                pickle.dump(st.session_state["controle_gta_dados"], f_gta)
+
+                        salvar_dados_fisicos()
+                        st.session_state["reset_up_torneio"] += 1
+                        st.session_state["msg_backup_torneio_ok"] = True
+                        st.rerun()
+                else:
+                    st.error("❌ Arquivo de backup inválido.")
+            except Exception as e:
+                st.error(f"❌ Erro ao ler o arquivo: {e}")
