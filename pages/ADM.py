@@ -95,12 +95,14 @@ def gerar_pdf_relatorio_participantes(df_inscritos, data_torneio):
     margem_x = 1.5 * cm
     largura_util = largura_a4 - (2 * margem_x)
 
-    col_prop_w = largura_util * 0.34
-    col_ave_w = largura_util * 0.24
-    col_esp_w = largura_util * 0.22
-    col_ani_w = largura_util * 0.20
+    col_num_w = largura_util * 0.08
+    col_prop_w = largura_util * 0.31
+    col_ave_w = largura_util * 0.22
+    col_esp_w = largura_util * 0.20
+    col_ani_w = largura_util * 0.19
 
-    x_prop = margem_x
+    x_num = margem_x
+    x_prop = x_num + col_num_w
     x_ave = x_prop + col_prop_w
     x_esp = x_ave + col_ave_w
     x_ani = x_esp + col_esp_w
@@ -122,6 +124,7 @@ def gerar_pdf_relatorio_participantes(df_inscritos, data_torneio):
 
         c.setFillColor(colors.white)
         c.setFont("Helvetica-Bold", 9.5)
+        c.drawCentredString(x_num + (col_num_w / 2.0), y_cab + 0.24 * cm, "Nº")
         c.drawString(x_prop + 0.2 * cm, y_cab + 0.24 * cm, "PROPRIETÁRIO")
         c.drawString(x_ave + 0.2 * cm, y_cab + 0.24 * cm, "AVE")
         c.drawString(x_esp + 0.2 * cm, y_cab + 0.24 * cm, "ESPÉCIE")
@@ -129,7 +132,8 @@ def gerar_pdf_relatorio_participantes(df_inscritos, data_torneio):
 
         return y_cab
 
-    df_ord = df_inscritos.sort_values(by=["Proprietário", "Espécie", "Nome da Ave"]).reset_index(drop=True)
+    # Mantém a ordem exata de inscrição (1, 2, 3...)
+    df_ord = df_inscritos.reset_index(drop=True)
 
     pagina_atual = 1
     y_atual = desenhar_cabecalho_pagina(pagina_atual)
@@ -150,12 +154,15 @@ def gerar_pdf_relatorio_participantes(df_inscritos, data_torneio):
         c.setLineWidth(0.4)
         c.rect(margem_x, y_atual, largura_util, alt_linha, stroke=1, fill=0)
 
-        prop_txt = str(r.get("Proprietário", "")).strip().upper()[:28]
-        ave_txt = str(r.get("Nome da Ave", "")).strip().upper()[:20]
-        esp_txt = str(r.get("Espécie", "")).strip().upper()[:18]
-        ani_txt = str(r.get("Anilha", "")).strip().upper()[:18]
+        num_txt = str(idx + 1)
+        prop_txt = str(r.get("Proprietário", "")).strip().upper()[:26]
+        ave_txt = str(r.get("Nome da Ave", "")).strip().upper()[:19]
+        esp_txt = str(r.get("Espécie", "")).strip().upper()[:17]
+        ani_txt = str(r.get("Anilha", "")).strip().upper()[:17]
 
         c.setFillColor(colors.black)
+        c.setFont("Helvetica-Bold", 8.5)
+        c.drawCentredString(x_num + (col_num_w / 2.0), y_atual + 0.20 * cm, num_txt)
         c.setFont("Helvetica", 8.5)
         c.drawString(x_prop + 0.2 * cm, y_atual + 0.20 * cm, prop_txt)
         c.drawString(x_ave + 0.2 * cm, y_atual + 0.20 * cm, ave_txt)
@@ -257,10 +264,10 @@ else:
         st.markdown("---")
 
         # =========================================================================================
-        # FUNÇÃO 1: RELATÓRIO DE PARTICIPANTES DO TORNEIO (TODAS AS AVES)
+        # FUNÇÃO 1: RELATÓRIO DE PARTICIPANTES DO TORNEIO (TODAS AS AVES NUMERADAS)
         # =========================================================================================
         st.markdown("### 📄 1. Relatório de Participantes do Torneio")
-        st.caption("Gera o documento oficial contendo todas as aves confirmadas (uma ave por linha: Proprietário, Ave, Espécie e Anilha).")
+        st.caption("Gera o documento oficial contendo todas as aves confirmadas por ordem de inscrição (Nº, Proprietário, Ave, Espécie e Anilha).")
 
         col_r1, col_r2 = st.columns([3, 1.5])
         with col_r1:
@@ -278,9 +285,10 @@ else:
             )
 
         with st.expander("👁️ Visualizar Prévia da Lista de Participantes"):
-            df_previa = df_confirmados[["Proprietário", "Nome da Ave", "Espécie", "Anilha"]].copy()
-            df_previa.columns = ["Proprietário", "Ave", "Espécie", "Anilha"]
-            st.dataframe(df_previa.sort_values(by=["Proprietário", "Espécie"]), hide_index=True, use_container_width=True)
+            df_previa = df_confirmados[["Proprietário", "Nome da Ave", "Espécie", "Anilha"]].reset_index(drop=True).copy()
+            df_previa.insert(0, "Nº", range(1, len(df_previa) + 1))
+            df_previa.columns = ["Nº", "Proprietário", "Ave", "Espécie", "Anilha"]
+            st.dataframe(df_previa, hide_index=True, use_container_width=True)
 
         st.markdown("---")
 
@@ -379,7 +387,6 @@ else:
                     st.session_state["controle_gta_dados"][prop] = nova_opcao
                     salvar_dados_gta()
                     st.rerun()
-
 # =========================================================================================
 # 5. CENTRAL DE BACKUP COMPLETO DA PÁGINA ADM E TORNEIO (EXCLUSIVO MASTER)
 # =========================================================================================
