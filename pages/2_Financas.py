@@ -1,6 +1,7 @@
 import streamlit as st
 import pandas as pd
 import datetime, io, pickle, os, threading
+from zoneinfo import ZoneInfo
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfgen import canvas
 from reportlab.lib.units import cm
@@ -16,10 +17,20 @@ if st.session_state.get("user_role") not in ["master", "diretoria"]:
 st.title("💰 Fluxo de Caixa - ARO Rio do Sul")
 is_master = st.session_state.get("user_role") == "master"
 
+nomes_meses_pt = [
+    "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+    "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"
+]
+
 lista_meses = ["Novembro 2026", "Dezembro 2026"] + [
     f"{m} {a}" for a in ["2027", "2028"] 
-    for m in ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"]
+    for m in nomes_meses_pt
 ]
+
+# Detecta automaticamente o mês e ano atuais no fuso de Brasília/São Paulo
+agora_br = datetime.datetime.now(ZoneInfo("America/Sao_Paulo"))
+mes_atual_str = f"{nomes_meses_pt[agora_br.month - 1]} {agora_br.year}"
+indice_mes_padrao = lista_meses.index(mes_atual_str) if mes_atual_str in lista_meses else 0
 
 ARQUIVO_FINANCAS_FISICO = "backup_financas_oficial.pkl"
 
@@ -74,7 +85,6 @@ def carregar_banco_financeiro_atualizado():
             pickle.dump(estrutura_base, f)
         return estrutura_base
 
-# Sempre sincroniza com a última versão salva no servidor ao carregar a página
 st.session_state["banco_financeiro_viva"] = carregar_banco_financeiro_atualizado()
 
 if "conferencia_valores" not in st.session_state["banco_financeiro_viva"]:
@@ -124,7 +134,11 @@ with col_baixo_2: st.metric(label="Saldo (Total)", value=f"R$ {saldo_total:,.2f}
 
 st.write("---")
 st.markdown("### 📅 Lançamentos Mensais")
-mes_selecionado = st.selectbox("Selecione o mês para visualizar/editar:", lista_meses)
+mes_selecionado = st.selectbox(
+    "Selecione o mês para visualizar/editar:",
+    lista_meses,
+    index=indice_mes_padrao
+)
 df_atual = df_global_financas[mes_selecionado]
 
 total_entradas_mes = pd.to_numeric(df_atual["Entradas"], errors='coerce').fillna(0).sum() if not df_atual.empty else 0.0
@@ -161,7 +175,6 @@ if is_master:
         st.rerun()
 else:
     st.dataframe(df_atual, hide_index=True, column_config={"Dia": "Dia", "Entradas": st.column_config.NumberColumn("Entradas (R$)", format="%.2f"), "Saídas": st.column_config.NumberColumn("Saídas (R$)", format="%.2f"), "Motivo": "Motivo/Descrição"}, use_container_width=True)
-
 # =========================================================================================
 # 🔍 NOVO MÓDULO: CONFERÊNCIA DE VALORES (MASTER EDITA / DIRETORIA VISUALIZA)
 # =========================================================================================
@@ -273,7 +286,6 @@ with col_fback_2:
                         st.rerun()
             except:
                 st.error("Arquivo inválido.")
-
 # =========================================================================================
 # 🖨️ GERADOR DE RELATÓRIO PDF EXCLUSIVO POR MÊS SELECIONADO (EXCLUSIVO MASTER)
 # =========================================================================================
@@ -296,6 +308,7 @@ if is_master:
             largura_f, altura_f = A4
             
             margem_x = 1.5 * cm
+            largura_util = largura_f - (2 * margem_x)
             y_pos = altura_f - 2.0 * cm
             
             p.setFont("Helvetica-Bold", 14)
@@ -314,15 +327,30 @@ if is_master:
             p.drawString(margem_x, y_pos, f"Entradas do Mês: R$ {total_entradas_mes:,.2f}")
             p.drawString(margem_x + 6.0*cm, y_pos, f"Saídas do Mês: R$ {total_saidas_mes:,.2f}")
             p.drawString(margem_x + 12.0*cm, y_pos, f"Balanço Período: R$ {saldo_mes:,.2f}")
-            y_pos -= 0.4 * cm
+            y_pos -= 0.55 * cm
             
-            p.setFont("Helvetica", 9)
-            p.drawString(margem_x, y_pos, f"Saldo Anterior Geral: R$ {saldo_anterior:,.2f}  |  Saldo Total Acumulado do Caixa: R$ {saldo_total:,.2f}")
-            y_pos -= 0.5 * cm
-            
-            p.setLineWidth(0.5)
-            p.line(margem_x, y_pos, largura_f - margem_x, y_pos)
-            y_pos -= 0.8 * cm
+            p.setFont("Helvetica", 9.5)
+            p.setFillColor(colors.HexColor("#374151"))
+            p.drawString(margem_x, y_pos, f"Saldo Anterior Geral: R$ {saldo_anterior:,.2f}")
+            y_pos -= 0.95 * cm
+
+            # Caixa de destaque grande para o Saldo Atual (Saldo Total Acumulado)
+            cor_fundo_caixa = colors.HexColor("#DBEAFE") if saldo_total >= 0 else colors.HexColor("#FEE2E2")
+            cor_borda_caixa = colors.HexColor("#1E3A8A") if saldo_total >= 0 else colors.HexColor("#991B1B")
+            p.setFillColor(cor_fundo_caixa)
+            p.setStrokeColor(cor_borda_caixa)
+            p.setLineWidth(1.5)
+            p.roundRect(margem_x, y_pos - 0.15 * cm, largura_util, 0.9 * cm, 4, stroke=1, fill=1)
+
+            p.setFillColor(cor_borda_caixa)
+            p.setFont("Helvetica-Bold", 13)
+            p.drawString(margem_x + 0.35 * cm, y_pos + 0.15 * cm, "SALDO ATUAL DO CAIXA:")
+            p.setFont("Helvetica-Bold", 15)
+            p.drawRightString(largura_f - margem_x - 0.35 * cm, y_pos + 0.13 * cm, f"R$ {saldo_total:,.2f}")
+
+            p.setFillColor(colors.black)
+            p.setStrokeColor(colors.black)
+            y_pos -= 0.75 * cm
             
             p.setFont("Helvetica-Bold", 10)
             p.drawString(margem_x, y_pos, "DIA")
@@ -465,7 +493,6 @@ if is_master:
             
         total_despesas_torneio += val_d
 
-    # Salva automaticamente no disco sempre que qualquer campo for alterado
     if alterou_torneio:
         persistir_financeiro_disco()
 
