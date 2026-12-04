@@ -1,5 +1,5 @@
 import streamlit as st
-import streamlit.components.v1 as components
+from streamlit_cookies_controller import CookieController
 import pandas as pd
 import os
 import json
@@ -19,8 +19,10 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOGO_PATH = os.path.join(BASE_DIR, "logo.png")
 PATH_SOCIOS = os.path.join(BASE_DIR, "backup_socios.csv")
 
+controller = CookieController()
+
 # =========================================================================================
-# 💾 MEMÓRIA DO ÚLTIMO LOGIN (MANTÉM USUÁRIO E SENHA PREENCHIDOS NA TELA DE ENTRADA)
+# 🍪 MEMÓRIA PERSISTENTE VIA COOKIE REAL (NÃO PERDE COM INATIVIDADE NEM AO TROCAR DE ABA)
 # =========================================================================================
 def codificar_credenciais(usuario: str, senha: str) -> str:
     dados = json.dumps({"u": usuario, "s": senha}, separators=(",", ":")).encode("utf-8")
@@ -36,83 +38,24 @@ def decodificar_credenciais(token: str):
     except Exception:
         return "", ""
 
-# Inicializa cada chave individualmente para nunca dar KeyError em sessões já abertas
 defaults_sessao = {
     "autenticado": False,
     "user_role": "visitante",
     "username": "",
     "ultimo_usuario": "",
-    "ultima_senha": "",
-    "salvar_no_aparelho": False,
-    "limpar_aparelho": False
+    "ultima_senha": ""
 }
 for chave, valor_padrao in defaults_sessao.items():
     if chave not in st.session_state:
         st.session_state[chave] = valor_padrao
 
-# Recupera o último usuário e senha da URL caso o app tenha reiniciado
-lembrar_url = st.query_params.get("lembrar", "")
-if lembrar_url and not st.session_state.get("ultimo_usuario"):
-    u_salvo, s_salva = decodificar_credenciais(lembrar_url)
+# Lê o cookie salvo no navegador/celular sempre que a página carregar
+cookie_salvo = controller.get("aro_credenciais_salvas")
+if cookie_salvo and not st.session_state.get("ultimo_usuario"):
+    u_salvo, s_salva = decodificar_credenciais(str(cookie_salvo))
     if u_salvo:
         st.session_state["ultimo_usuario"] = u_salvo
         st.session_state["ultima_senha"] = s_salva
-
-# Sincroniza a memória com o navegador/celular (localStorage)
-if st.session_state.get("salvar_no_aparelho"):
-    token_salvo = codificar_credenciais(
-        st.session_state.get("ultimo_usuario", ""),
-        st.session_state.get("ultima_senha", "")
-    )
-    st.query_params["lembrar"] = token_salvo
-    components.html(
-        f"""<script>
-        try {{ window.localStorage.setItem('aro_ultimo_login', '{token_salvo}'); }} catch(e) {{}}
-        try {{
-            window.parent.localStorage.setItem('aro_ultimo_login', '{token_salvo}');
-            const url = new URL(window.parent.location.href);
-            url.searchParams.set('lembrar', '{token_salvo}');
-            window.parent.history.replaceState({{}}, '', url);
-        }} catch(e) {{}}
-        </script>""",
-        height=0,
-    )
-    st.session_state["salvar_no_aparelho"] = False
-
-elif st.session_state.get("limpar_aparelho"):
-    if "lembrar" in st.query_params:
-        del st.query_params["lembrar"]
-    components.html(
-        """<script>
-        try { window.localStorage.removeItem('aro_ultimo_login'); } catch(e) {}
-        try {
-            window.parent.localStorage.removeItem('aro_ultimo_login');
-            const url = new URL(window.parent.location.href);
-            url.searchParams.delete('lembrar');
-            window.parent.history.replaceState({}, '', url);
-        } catch(e) {}
-        </script>""",
-        height=0,
-    )
-    st.session_state["limpar_aparelho"] = False
-
-elif not st.session_state.get("autenticado") and not lembrar_url:
-    components.html(
-        """<script>
-        try {
-            const saved = window.parent.localStorage.getItem('aro_ultimo_login') || window.localStorage.getItem('aro_ultimo_login');
-            if (saved) {
-                const url = new URL(window.parent.location.href);
-                if (!url.searchParams.get('lembrar')) {
-                    url.searchParams.set('lembrar', saved);
-                    window.parent.location.replace(url.toString());
-                }
-            }
-        } catch(e) {}
-        </script>""",
-        height=0,
-    )
-
 # =========================================================================================
 # 🔑 TELA DE LOGIN (COM ÚLTIMO USUÁRIO E SENHA JÁ PREENCHIDOS)
 # =========================================================================================
@@ -163,11 +106,13 @@ if not st.session_state.get("autenticado"):
                 if lembrar_check:
                     st.session_state["ultimo_usuario"] = u_input
                     st.session_state["ultima_senha"] = s_input
-                    st.session_state["salvar_no_aparelho"] = True
+                    token_cookie = codificar_credenciais(u_input, s_input)
+                    controller.set("aro_credenciais_salvas", token_cookie, max_age=365 * 24 * 60 * 60)
                 else:
                     st.session_state["ultimo_usuario"] = ""
                     st.session_state["ultima_senha"] = ""
-                    st.session_state["limpar_aparelho"] = True
+                    if controller.get("aro_credenciais_salvas"):
+                        controller.remove("aro_credenciais_salvas")
 
                 st.rerun()
             else:
@@ -241,4 +186,3 @@ if role == "master":
 
     df_usuarios_fixos = pd.DataFrame(dados_usuarios_sistema)
     st.dataframe(df_usuarios_fixos, use_container_width=True, hide_index=True)
-
