@@ -3,3 +3,4 @@ pandas
 pillow
 reportlab
 supabase
+streamlit-cookies-controller
