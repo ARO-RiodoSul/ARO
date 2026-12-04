@@ -3,8 +3,6 @@ import streamlit.components.v1 as components
 import pandas as pd
 import os
 import json
-import hmac
-import hashlib
 import base64
 
 st.set_page_config(
@@ -21,109 +19,86 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOGO_PATH = os.path.join(BASE_DIR, "logo.png")
 PATH_SOCIOS = os.path.join(BASE_DIR, "backup_socios.csv")
 
-CHAVE_ASSINATURA_SESSAO = b"ARO_RIO_DO_SUL_SESSAO_SEGURA_2026"
-
 # =========================================================================================
-# 🔐 GERENCIAMENTO DE SESSÃO PERSISTENTE (IMUNE A REINICIALIZAÇÃO DO SERVIDOR)
+# 💾 MEMÓRIA DO ÚLTIMO LOGIN (MANTÉM USUÁRIO E SENHA PREENCHIDOS NA TELA DE ENTRADA)
 # =========================================================================================
-def gerar_token_assinado(role: str, username: str) -> str:
-    payload = json.dumps({"r": role, "u": username}, separators=(",", ":")).encode("utf-8")
-    payload_b64 = base64.urlsafe_b64encode(payload).decode("utf-8").rstrip("=")
-    assinatura = hmac.new(CHAVE_ASSINATURA_SESSAO, payload_b64.encode("utf-8"), hashlib.sha256).hexdigest()[:24]
-    return f"{payload_b64}.{assinatura}"
+def codificar_credenciais(usuario: str, senha: str) -> str:
+    dados = json.dumps({"u": usuario, "s": senha}, separators=(",", ":")).encode("utf-8")
+    return base64.urlsafe_b64encode(dados).decode("utf-8").rstrip("=")
 
-def validar_token_assinado(token: str):
+def decodificar_credenciais(token: str):
     try:
-        if not token or "." not in token:
-            return None
-        payload_b64, assinatura = token.split(".", 1)
-        assinatura_esperada = hmac.new(CHAVE_ASSINATURA_SESSAO, payload_b64.encode("utf-8"), hashlib.sha256).hexdigest()[:24]
-        if not hmac.compare_digest(assinatura, assinatura_esperada):
-            return None
-        padding = "=" * (-len(payload_b64) % 4)
-        dados = json.loads(base64.urlsafe_b64decode(payload_b64 + padding).decode("utf-8"))
-        return {"user_role": dados["r"], "username": dados["u"]}
+        if not token:
+            return "", ""
+        padding = "=" * (-len(token) % 4)
+        dados = json.loads(base64.urlsafe_b64decode(token + padding).decode("utf-8"))
+        return dados.get("u", ""), dados.get("s", "")
     except Exception:
-        return None
-
-def registrar_login_persistente(role: str, username: str):
-    token = gerar_token_assinado(role, username)
-    st.query_params["sessao"] = token
-    st.session_state.update({
-        "autenticado": True,
-        "user_role": role,
-        "username": username,
-        "token_sessao": token
-    })
-
-def encerrar_login_persistente():
-    if "sessao" in st.query_params:
-        del st.query_params["sessao"]
-    st.session_state.update({
-        "autenticado": False,
-        "user_role": "visitante",
-        "username": "",
-        "token_sessao": "",
-        "limpar_storage_navegador": True
-    })
+        return "", ""
 
 if "autenticado" not in st.session_state:
     st.session_state.update({
         "autenticado": False,
         "user_role": "visitante",
         "username": "",
-        "token_sessao": ""
+        "ultimo_usuario": "",
+        "ultima_senha": "",
+        "salvar_no_aparelho": False,
+        "limpar_aparelho": False
     })
 
-token_url = st.query_params.get("sessao", "")
-if not st.session_state["autenticado"] and token_url:
-    info = validar_token_assinado(token_url)
-    if info:
-        st.session_state.update({
-            "autenticado": True,
-            "user_role": info["user_role"],
-            "username": info["username"],
-            "token_sessao": token_url
-        })
+# Recupera o último usuário e senha da URL caso o app tenha reiniciado
+lembrar_url = st.query_params.get("lembrar", "")
+if lembrar_url and not st.session_state["ultimo_usuario"]:
+    u_salvo, s_salva = decodificar_credenciais(lembrar_url)
+    if u_salvo:
+        st.session_state["ultimo_usuario"] = u_salvo
+        st.session_state["ultima_senha"] = s_salva
 
-if st.session_state.get("limpar_storage_navegador", False):
-    components.html(
-        """<script>
-        try {
-            window.localStorage.removeItem('aro_sessao_token');
-            window.parent.localStorage.removeItem('aro_sessao_token');
-        } catch(e) {}
-        </script>""",
-        height=0,
-    )
-    st.session_state["limpar_storage_navegador"] = False
-elif st.session_state["autenticado"] and st.session_state.get("token_sessao"):
-    tk = st.session_state["token_sessao"]
-    if st.query_params.get("sessao") != tk:
-        st.query_params["sessao"] = tk
+# Sincroniza a memória com o navegador/celular (localStorage)
+if st.session_state.get("salvar_no_aparelho"):
+    token_salvo = codificar_credenciais(st.session_state["ultimo_usuario"], st.session_state["ultima_senha"])
+    st.query_params["lembrar"] = token_salvo
     components.html(
         f"""<script>
-        try {{ window.localStorage.setItem('aro_sessao_token', '{tk}'); }} catch(e) {{}}
+        try {{ window.localStorage.setItem('aro_ultimo_login', '{token_salvo}'); }} catch(e) {{}}
         try {{
-            window.parent.localStorage.setItem('aro_sessao_token', '{tk}');
+            window.parent.localStorage.setItem('aro_ultimo_login', '{token_salvo}');
             const url = new URL(window.parent.location.href);
-            if (url.searchParams.get('sessao') !== '{tk}') {{
-                url.searchParams.set('sessao', '{tk}');
-                window.parent.history.replaceState({{}}, '', url);
-            }}
+            url.searchParams.set('lembrar', '{token_salvo}');
+            window.parent.history.replaceState({{}}, '', url);
         }} catch(e) {{}}
         </script>""",
         height=0,
     )
-elif not st.session_state["autenticado"] and not token_url:
+    st.session_state["salvar_no_aparelho"] = False
+
+elif st.session_state.get("limpar_aparelho"):
+    if "lembrar" in st.query_params:
+        del st.query_params["lembrar"]
+    components.html(
+        """<script>
+        try { window.localStorage.removeItem('aro_ultimo_login'); } catch(e) {}
+        try {
+            window.parent.localStorage.removeItem('aro_ultimo_login');
+            const url = new URL(window.parent.location.href);
+            url.searchParams.delete('lembrar');
+            window.parent.history.replaceState({}, '', url);
+        } catch(e) {}
+        </script>""",
+        height=0,
+    )
+    st.session_state["limpar_aparelho"] = False
+
+elif not st.session_state["autenticado"] and not lembrar_url:
     components.html(
         """<script>
         try {
-            const saved = window.parent.localStorage.getItem('aro_sessao_token') || window.localStorage.getItem('aro_sessao_token');
+            const saved = window.parent.localStorage.getItem('aro_ultimo_login') || window.localStorage.getItem('aro_ultimo_login');
             if (saved) {
                 const url = new URL(window.parent.location.href);
-                if (!url.searchParams.get('sessao')) {
-                    url.searchParams.set('sessao', saved);
+                if (!url.searchParams.get('lembrar')) {
+                    url.searchParams.set('lembrar', saved);
                     window.parent.location.replace(url.toString());
                 }
             }
@@ -132,7 +107,7 @@ elif not st.session_state["autenticado"] and not token_url:
         height=0,
     )
 # =========================================================================================
-# 🔑 TELA DE LOGIN (COM AUTOPREENCHIMENTO DE USUÁRIO E SENHA NO NAVEGADOR/CELULAR)
+# 🔑 TELA DE LOGIN (COM ÚLTIMO USUÁRIO E SENHA JÁ PREENCHIDOS)
 # =========================================================================================
 if not st.session_state["autenticado"]:
     st.markdown("<br>", unsafe_allow_html=True)
@@ -143,62 +118,61 @@ if not st.session_state["autenticado"]:
         st.markdown("<h1 style='text-align: center; color: #1E3A8A;'>ARO - Rio do Sul</h1>", unsafe_allow_html=True)
     st.markdown("<h3 style='text-align: center; color: #6B7280;'>ARO - Rio do Sul</h3>", unsafe_allow_html=True)
 
-    components.html(
-        """
-        <script>
-        function ativarAutopreenchimento() {
-            try {
-                const doc = window.parent.document;
-                const inputs = doc.querySelectorAll('input');
-                inputs.forEach(input => {
-                    if (input.type === 'text') {
-                        input.setAttribute('name', 'username');
-                        input.setAttribute('id', 'aro_username');
-                        input.setAttribute('autocomplete', 'username');
-                    } else if (input.type === 'password') {
-                        input.setAttribute('name', 'password');
-                        input.setAttribute('id', 'aro_password');
-                        input.setAttribute('autocomplete', 'current-password');
-                    }
-                });
-            } catch(e) {}
-        }
-        setTimeout(ativarAutopreenchimento, 250);
-        setTimeout(ativarAutopreenchimento, 800);
-        </script>
-        """,
-        height=0,
-    )
-
     with st.form("t_login", clear_on_submit=False):
-        u_input = st.text_input("Usuário", placeholder="Digite seu usuário").strip()
-        s_input = st.text_input("Senha", type="password", placeholder="Digite sua senha").strip()
+        u_input = st.text_input("Usuário", value=st.session_state["ultimo_usuario"]).strip()
+        s_input = st.text_input("Senha", value=st.session_state["ultima_senha"], type="password").strip()
+        lembrar_check = st.checkbox("Lembrar usuário e senha neste aparelho", value=True)
 
         if st.form_submit_button("Entrar", use_container_width=True):
             u_f = u_input.lower()
+            role_validada = None
+            nome_validado = None
 
+            # 1. PERMISSÃO MASTER (JUNIOR REBELO)
             if u_input == "Junior Rebelo" and s_input == "05090411":
-                registrar_login_persistente("master", "Junior Rebelo")
-                st.rerun()
+                role_validada = "master"
+                nome_validado = "Junior Rebelo"
+
+            # 2. USUÁRIOS FIXOS DA DIRETORIA
             elif u_f == "kleven" and s_input == "091196":
-                registrar_login_persistente("diretoria", "Kleven")
-                st.rerun()
+                role_validada = "diretoria"
+                nome_validado = "Kleven"
             elif u_f in ["valter", "peterson", "mauro"] and s_input == {
                 "valter": "021277",
                 "peterson": "100693",
                 "mauro": "120660"
             }[u_f]:
-                registrar_login_persistente("diretoria", u_f.capitalize())
-                st.rerun()
+                role_validada = "diretoria"
+                nome_validado = u_f.capitalize()
             elif u_f == "vanderlei" and s_input == "251073":
-                registrar_login_persistente("diretoria", "Vanderlei")
+                role_validada = "diretoria"
+                nome_validado = "Vanderlei"
+
+            if role_validada:
+                st.session_state["autenticado"] = True
+                st.session_state["user_role"] = role_validada
+                st.session_state["username"] = nome_validado
+
+                if lembrar_check:
+                    st.session_state["ultimo_usuario"] = u_input
+                    st.session_state["ultima_senha"] = s_input
+                    st.session_state["salvar_no_aparelho"] = True
+                else:
+                    st.session_state["ultimo_usuario"] = ""
+                    st.session_state["ultima_senha"] = ""
+                    st.session_state["limpar_aparelho"] = True
+
                 st.rerun()
             else:
                 st.error("Usuário ou senha incorretos.")
 
     st.write("<p style='text-align: center; color: gray; margin: 5px 0;'>Ou se você é apenas um visitante do evento:</p>", unsafe_allow_html=True)
     if st.button("🌐 Entrar como Convidado / Visitante", use_container_width=True):
-        registrar_login_persistente("visitante", "Visitante Convidado")
+        st.session_state.update({
+            "autenticado": True,
+            "user_role": "visitante",
+            "username": "Visitante Convidado"
+        })
         st.rerun()
     st.stop()
 
@@ -229,7 +203,9 @@ except Exception:
 
 c_t.markdown("<h1 style='margin: 0; color: #1E3A8A;'>Painel ARO - Rio do Sul</h1>", unsafe_allow_html=True)
 if c_o.button("🔒 Sair do Painel", use_container_width=True):
-    encerrar_login_persistente()
+    st.session_state["autenticado"] = False
+    st.session_state["user_role"] = "visitante"
+    st.session_state["username"] = ""
     st.rerun()
 
 st.markdown("---")
