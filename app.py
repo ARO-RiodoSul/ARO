@@ -36,20 +36,23 @@ def decodificar_credenciais(token: str):
     except Exception:
         return "", ""
 
-if "autenticado" not in st.session_state:
-    st.session_state.update({
-        "autenticado": False,
-        "user_role": "visitante",
-        "username": "",
-        "ultimo_usuario": "",
-        "ultima_senha": "",
-        "salvar_no_aparelho": False,
-        "limpar_aparelho": False
-    })
+# Inicializa cada chave individualmente para nunca dar KeyError em sessões já abertas
+defaults_sessao = {
+    "autenticado": False,
+    "user_role": "visitante",
+    "username": "",
+    "ultimo_usuario": "",
+    "ultima_senha": "",
+    "salvar_no_aparelho": False,
+    "limpar_aparelho": False
+}
+for chave, valor_padrao in defaults_sessao.items():
+    if chave not in st.session_state:
+        st.session_state[chave] = valor_padrao
 
 # Recupera o último usuário e senha da URL caso o app tenha reiniciado
 lembrar_url = st.query_params.get("lembrar", "")
-if lembrar_url and not st.session_state["ultimo_usuario"]:
+if lembrar_url and not st.session_state.get("ultimo_usuario"):
     u_salvo, s_salva = decodificar_credenciais(lembrar_url)
     if u_salvo:
         st.session_state["ultimo_usuario"] = u_salvo
@@ -57,7 +60,10 @@ if lembrar_url and not st.session_state["ultimo_usuario"]:
 
 # Sincroniza a memória com o navegador/celular (localStorage)
 if st.session_state.get("salvar_no_aparelho"):
-    token_salvo = codificar_credenciais(st.session_state["ultimo_usuario"], st.session_state["ultima_senha"])
+    token_salvo = codificar_credenciais(
+        st.session_state.get("ultimo_usuario", ""),
+        st.session_state.get("ultima_senha", "")
+    )
     st.query_params["lembrar"] = token_salvo
     components.html(
         f"""<script>
@@ -90,7 +96,7 @@ elif st.session_state.get("limpar_aparelho"):
     )
     st.session_state["limpar_aparelho"] = False
 
-elif not st.session_state["autenticado"] and not lembrar_url:
+elif not st.session_state.get("autenticado") and not lembrar_url:
     components.html(
         """<script>
         try {
@@ -106,10 +112,11 @@ elif not st.session_state["autenticado"] and not lembrar_url:
         </script>""",
         height=0,
     )
+
 # =========================================================================================
 # 🔑 TELA DE LOGIN (COM ÚLTIMO USUÁRIO E SENHA JÁ PREENCHIDOS)
 # =========================================================================================
-if not st.session_state["autenticado"]:
+if not st.session_state.get("autenticado"):
     st.markdown("<br>", unsafe_allow_html=True)
     if os.path.exists(LOGO_PATH):
         _, col_img, _ = st.columns(3)
@@ -119,8 +126,8 @@ if not st.session_state["autenticado"]:
     st.markdown("<h3 style='text-align: center; color: #6B7280;'>ARO - Rio do Sul</h3>", unsafe_allow_html=True)
 
     with st.form("t_login", clear_on_submit=False):
-        u_input = st.text_input("Usuário", value=st.session_state["ultimo_usuario"]).strip()
-        s_input = st.text_input("Senha", value=st.session_state["ultima_senha"], type="password").strip()
+        u_input = st.text_input("Usuário", value=st.session_state.get("ultimo_usuario", "")).strip()
+        s_input = st.text_input("Senha", value=st.session_state.get("ultima_senha", ""), type="password").strip()
         lembrar_check = st.checkbox("Lembrar usuário e senha neste aparelho", value=True)
 
         if st.form_submit_button("Entrar", use_container_width=True):
@@ -234,3 +241,4 @@ if role == "master":
 
     df_usuarios_fixos = pd.DataFrame(dados_usuarios_sistema)
     st.dataframe(df_usuarios_fixos, use_container_width=True, hide_index=True)
+
