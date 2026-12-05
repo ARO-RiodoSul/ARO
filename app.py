@@ -4,6 +4,7 @@ import pandas as pd
 import os
 import json
 import base64
+import time
 
 st.set_page_config(
     page_title="Painel - ARO Rio do Sul",
@@ -22,7 +23,7 @@ PATH_SOCIOS = os.path.join(BASE_DIR, "backup_socios.csv")
 controller = CookieController()
 
 # =========================================================================================
-# 🍪 MEMÓRIA PERSISTENTE VIA COOKIE REAL (NÃO PERDE COM INATIVIDADE NEM AO TROCAR DE ABA)
+# 🍪 MEMÓRIA PERSISTENTE VIA COOKIE INSTANTÂNEO (SOBREVIVE À INATIVIDADE)
 # =========================================================================================
 def codificar_credenciais(usuario: str, senha: str) -> str:
     dados = json.dumps({"u": usuario, "s": senha}, separators=(",", ":")).encode("utf-8")
@@ -38,6 +39,24 @@ def decodificar_credenciais(token: str):
     except Exception:
         return "", ""
 
+def ler_cookie_instantaneo(nome_cookie: str):
+    # 1. Tenta ler instantaneamente via st.context.cookies (nativo do Streamlit, zero atraso)
+    try:
+        if hasattr(st, "context") and hasattr(st.context, "cookies"):
+            val = st.context.cookies.get(nome_cookie)
+            if val:
+                return str(val)
+    except Exception:
+        pass
+    # 2. Fallback pelo CookieController
+    try:
+        val = controller.get(nome_cookie)
+        if val:
+            return str(val)
+    except Exception:
+        pass
+    return ""
+
 defaults_sessao = {
     "autenticado": False,
     "user_role": "visitante",
@@ -49,10 +68,10 @@ for chave, valor_padrao in defaults_sessao.items():
     if chave not in st.session_state:
         st.session_state[chave] = valor_padrao
 
-# Lê o cookie salvo no navegador/celular sempre que a página carregar
-cookie_salvo = controller.get("aro_credenciais_salvas")
+# Carrega imediatamente o cookie salvo assim que o app acorda da inatividade
+cookie_salvo = ler_cookie_instantaneo("aro_credenciais_salvas")
 if cookie_salvo and not st.session_state.get("ultimo_usuario"):
-    u_salvo, s_salva = decodificar_credenciais(str(cookie_salvo))
+    u_salvo, s_salva = decodificar_credenciais(cookie_salvo)
     if u_salvo:
         st.session_state["ultimo_usuario"] = u_salvo
         st.session_state["ultima_senha"] = s_salva
@@ -108,11 +127,13 @@ if not st.session_state.get("autenticado"):
                     st.session_state["ultima_senha"] = s_input
                     token_cookie = codificar_credenciais(u_input, s_input)
                     controller.set("aro_credenciais_salvas", token_cookie, max_age=365 * 24 * 60 * 60)
+                    time.sleep(0.6)
                 else:
                     st.session_state["ultimo_usuario"] = ""
                     st.session_state["ultima_senha"] = ""
-                    if controller.get("aro_credenciais_salvas"):
+                    if ler_cookie_instantaneo("aro_credenciais_salvas"):
                         controller.remove("aro_credenciais_salvas")
+                        time.sleep(0.4)
 
                 st.rerun()
             else:
